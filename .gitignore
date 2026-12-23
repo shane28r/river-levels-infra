@@ -1,0 +1,41 @@
+# Terraform working files
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+
+# Saved plans can contain secrets
+*.tfplan
+tfplan
+
+# Local values and backend settings (.example files stay tracked)
+*.tfvars
+*.tfvars.json
+backend.hcl
+
+# Local overrides
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Terraform CLI configuration, which can hold tokens
+.terraformrc
+terraform.rc
+
+# Keys and local environment files
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+
+# Claude Code: personal settings stay local, shared ones are committed
+.claude/settings.local.json
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
