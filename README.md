@@ -2,7 +2,7 @@
 
 Terraform for hosting the [river levels API](https://github.com/shane28r/river-levels-api) on AWS.
 
-This is the project skeleton: it sets up the provider, remote state and checks, and doesn't create any AWS resources yet.
+So far it creates the ECR repositories that hold the Docker images: `river-levels/api`, `river-levels/client` and `river-levels/ingestor`. Each one keeps its 10 newest tagged images.
 
 ## Layout
 
@@ -11,7 +11,9 @@ This is the project skeleton: it sets up the provider, remote state and checks, 
 | `terraform/versions.tf` | Terraform and provider versions |
 | `terraform/providers.tf` | AWS provider and default tags |
 | `terraform/backend.tf` | Remote state in S3 |
+| `terraform/ecr.tf` | Docker image repositories and their clean-up rules |
 | `terraform/variables.tf` | Input variables |
+| `terraform/outputs.tf` | Values other tools need, such as image repository URLs |
 | `.github/workflows/ci.yml` | Runs `make check` on every push and pull request |
 
 ## Setup
