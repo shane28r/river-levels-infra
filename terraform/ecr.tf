@@ -8,8 +8,20 @@ resource "aws_ecr_repository" "this" {
 
   name = "${var.project_name}/${each.key}"
 
-  # A tag always means the same build, so tag images with the Git commit, not "latest".
-  image_tag_mutability = "IMMUTABLE"
+  # A version tag always means the same build, so it can't be moved to another image.
+  # Only "latest" (the newest build) and "stable" (the promoted one) can move.
+  image_tag_mutability = "IMMUTABLE_WITH_EXCLUSION"
+
+  # AWS calls these wildcards, but without a "*" each one matches that exact tag only.
+  image_tag_mutability_exclusion_filter {
+    filter      = "latest"
+    filter_type = "WILDCARD"
+  }
+
+  image_tag_mutability_exclusion_filter {
+    filter      = "stable"
+    filter_type = "WILDCARD"
+  }
 
   image_scanning_configuration {
     scan_on_push = true
@@ -24,7 +36,21 @@ resource "aws_ecr_lifecycle_policy" "this" {
   policy = jsonencode({
     rules = [
       {
+        # Protects the "stable" image. ECR has no "keep" rule, but an image matched by
+        # one rule can't be deleted by a later one. Only one image can be tagged
+        # "stable", so there is never more than 1 and this rule deletes nothing.
         rulePriority = 1
+        description  = "Protect the stable image"
+        selection = {
+          tagStatus      = "tagged"
+          tagPatternList = ["stable"]
+          countType      = "imageCountMoreThan"
+          countNumber    = 1
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
         description  = "Delete untagged images after 7 days"
         selection = {
           tagStatus   = "untagged"
@@ -36,14 +62,14 @@ resource "aws_ecr_lifecycle_policy" "this" {
       },
       {
         # Matches tagged images only. Counting "any" would also count the untagged
-        # parts of multi-part images, so fewer than 10 builds would be kept.
-        rulePriority = 2
-        description  = "Keep the 10 newest tagged images"
+        # parts of multi-part images, so fewer than 30 builds would be kept.
+        rulePriority = 3
+        description  = "Keep the 30 newest tagged images"
         selection = {
           tagStatus      = "tagged"
           tagPatternList = ["*"]
           countType      = "imageCountMoreThan"
-          countNumber    = 10
+          countNumber    = 30
         }
         action = { type = "expire" }
       },
