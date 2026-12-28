@@ -1,0 +1,9 @@
+[Unit]
+Description=River levels ingestor
+Requires=river-levels.service
+After=river-levels.service
+
+[Service]
+Type=exec
+ExecStart=/opt/river-levels/run-ingestor.sh
+ExecStop=-/usr/bin/docker stop river-levels-ingestor
