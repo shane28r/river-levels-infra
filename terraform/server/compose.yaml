@@ -1,0 +1,61 @@
+# The API and client will join this file later. They can reach the database at db:5432.
+name: river-levels
+
+services:
+  db:
+    image: postgres:18.6
+    # Not "always": start.sh has to fetch the passwords before the database can start.
+    restart: on-failure
+    command: >-
+      postgres
+      -c shared_buffers=256MB
+      -c effective_cache_size=1GB
+      -c max_wal_size=2GB
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin-password
+    secrets: [admin-password, ingestor-password]
+    volumes:
+      - /data/postgres:/var/lib/postgresql
+      # Runs once, when the database is empty.
+      - ./create-ingestor-login.sh:/docker-entrypoint-initdb.d/create-ingestor-login.sh:ro
+    ports:
+      # Only from the server itself, which is where "make database" connects from.
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      # Over the network, because it isn't open to the network until it's fully set up.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      retries: 24
+    stop_grace_period: 1m
+    logging: &logging
+      driver: local
+      options: { max-size: 10m, max-file: "3" }
+
+  # Started by the "ingest" command and the daily schedule, not with the database.
+  ingestor:
+    image: ${INGESTOR_IMAGE}
+    profiles: [ingestor]
+    depends_on:
+      db: { condition: service_healthy }
+    # A day's file needs about 800 MB. The limit stops it taking PostgreSQL's memory.
+    mem_limit: 1000m
+    environment:
+      AWS_BUCKET: ${ARCHIVE_BUCKET}
+      DATABASE_HOST: db:5432
+      DATABASE_NAME: river_levels
+      USERNAME: ingestor
+      PASSWORD: ${INGESTOR_PASSWORD:-}
+      # The database connection it really uses. The four above only have to be present.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/river_levels?reWriteBatchedInserts=true
+      SPRING_DATASOURCE_USERNAME: ingestor
+      SPRING_DATASOURCE_PASSWORD: ${INGESTOR_PASSWORD:-}
+      # Hibernate creates the tables, so Flyway has to be off.
+      SPRING_FLYWAY_ENABLED: "false"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      # Saves readings 100 at a time, which made a day load about 4 times faster.
+      SPRING_APPLICATION_JSON: '{"spring":{"jpa":{"properties":{"hibernate.jdbc.batch_size":100,"hibernate.order_inserts":true}}}}'
+    logging: *logging
+
+secrets:
+  admin-password: { file: /run/river-levels/admin-password }
+  ingestor-password: { file: /run/river-levels/ingestor-password }

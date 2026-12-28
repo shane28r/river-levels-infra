@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the river levels ingestor every day
+
+[Timer]
+# The archive gets each new file at about 11:12 UTC.
+OnCalendar=*-*-* 12:00:00 UTC
+# If the server was off at noon, run when it's next on.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

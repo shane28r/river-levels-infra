@@ -7,3 +7,8 @@ output "github_images_role_arn" {
   description = "The role GitHub Actions uses to push images. The 12-digit number in it is the AWS account ID."
   value       = aws_iam_role.github_images.arn
 }
+
+output "server_id" {
+  description = "The server's ID, used by make connect and make database."
+  value       = aws_instance.server.id
+}
