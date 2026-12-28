@@ -9,6 +9,7 @@ locals {
   # later took over the name couldn't log in. They are public, not secret.
   github_image_publishers = [
     "repo:shane28r@36576001/river-levels-api@1500442231:ref:refs/heads/main",
+    "repo:shane28r@36576001/river-levels-client@1502134368:ref:refs/heads/main",
   ]
 }
 
@@ -45,7 +46,7 @@ data "aws_iam_policy_document" "github_images_trust" {
   }
 }
 
-# The temporary identity GitHub takes on. The API's workflow refers to it by name.
+# The temporary identity GitHub takes on. The API's and client's workflows refer to it by name.
 resource "aws_iam_role" "github_images" {
   name               = "${var.project_name}-github-images"
   description        = "Used by GitHub Actions to push Docker images to ECR"
