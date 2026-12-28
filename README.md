@@ -47,12 +47,12 @@ Remote state needs an existing private S3 bucket with versioning turned on. This
 
 When a workflow runs, GitHub can give it a signed token saying which repository and branch it is running from. AWS checks that token and hands back a temporary login for the `river-levels-github-images` role. This is called OIDC. The role can push and read images in the three repositories above, and nothing else.
 
-Only the `main` branch of `river-levels-api` can use the role. To let another repository in, add a line to `github_image_publishers` in `terraform/github.tf`.
+Only the `main` branches of `river-levels-api` and `river-levels-client` can use the role. To let another repository in, add a line to `github_image_publishers` in `terraform/github.tf`.
 
-The API repository needs the AWS account ID to find the role. After applying this project:
+Each of those repositories needs the AWS account ID to find the role. After applying this project:
 
 1. Run `terraform -chdir=terraform output github_images_role_arn`. The account ID is the 12-digit number in the result.
-2. In the API repository on GitHub, open **Settings → Secrets and variables → Actions** and choose **New repository secret**.
+2. In each repository on GitHub, open **Settings → Secrets and variables → Actions** and choose **New repository secret**.
 3. Name it `AWS_ACCOUNT_ID`, and paste in the 12 digits.
 
 ## What stays out of Git
