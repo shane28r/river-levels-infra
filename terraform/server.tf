@@ -1,5 +1,5 @@
-# The server that runs PostgreSQL and the ingestor, using the files in the server folder.
-# Nothing can connect to it from the internet. See "The server" in the README.
+# The server that runs the website, API, PostgreSQL and ingestor, using the files in the server
+# folder. Only CloudFront can connect to it, on port 80. See "The server" in the README.
 
 locals {
   # Where scripts/create-passwords.sh saves the database passwords.
@@ -10,11 +10,13 @@ locals {
   # The files written to the server the first time it starts.
   server_files = {
     "/opt/river-levels/compose.yaml"                  = { mode = "0644", content = file("${path.module}/server/compose.yaml") }
+    "/opt/river-levels/create-api-login.sh"           = { mode = "0755", content = file("${path.module}/server/create-api-login.sh") }
     "/opt/river-levels/create-ingestor-login.sh"      = { mode = "0755", content = file("${path.module}/server/create-ingestor-login.sh") }
     "/opt/river-levels/run-ingestor.sh"               = { mode = "0755", content = file("${path.module}/server/run-ingestor.sh") }
     "/opt/river-levels/setup.sh"                      = { mode = "0755", content = file("${path.module}/server/setup.sh") }
     "/opt/river-levels/start.sh"                      = { mode = "0755", content = file("${path.module}/server/start.sh") }
     "/usr/local/bin/ingest"                           = { mode = "0755", content = file("${path.module}/server/ingest.sh") }
+    "/usr/local/bin/site"                             = { mode = "0755", content = file("${path.module}/server/site.sh") }
     "/etc/systemd/system/river-levels.service"        = { mode = "0644", content = file("${path.module}/server/river-levels.service") }
     "/etc/systemd/system/river-levels-ingest.service" = { mode = "0644", content = file("${path.module}/server/river-levels-ingest.service") }
     "/etc/systemd/system/river-levels-ingest.timer"   = { mode = "0644", content = file("${path.module}/server/river-levels-ingest.timer") }
@@ -28,6 +30,8 @@ locals {
         AWS_REGION=${var.aws_region}
         ARCHIVE_BUCKET=${var.archive_bucket}
         INGESTOR_IMAGE=${aws_ecr_repository.this["ingestor"].repository_url}:stable
+        API_IMAGE=${aws_ecr_repository.this["api"].repository_url}:stable
+        CLIENT_IMAGE=${aws_ecr_repository.this["client"].repository_url}:stable
         PASSWORD_PATH=${local.password_path}
         DATA_VOLUME_ID=${aws_ebs_volume.data.id}
       EOT
@@ -48,11 +52,20 @@ data "aws_ssm_parameter" "amazon_linux" {
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
 }
 
-# Having no "ingress" rules means nothing can connect in.
+# Lets in CloudFront only, and only to the website. The description below is out of date, but AWS
+# can't change a description without replacing the whole firewall.
 resource "aws_security_group" "server" {
   name        = "${var.project_name}-server"
   description = "Lets the server connect out, and nothing connect in"
   vpc_id      = data.aws_subnet.server.vpc_id
+
+  ingress {
+    description     = "The website, from CloudFront only"
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
+  }
 
   egress {
     description = "Anywhere"
@@ -86,6 +99,10 @@ resource "aws_volume_attachment" "data" {
 
   # Shuts PostgreSQL down properly before the disk is unplugged.
   stop_instance_before_detaching = true
+
+  # The server waits for this disk before it downloads anything. Giving it the fixed address first
+  # means that the change of address can't cut a download off.
+  depends_on = [aws_eip_association.server]
 }
 
 resource "aws_instance" "server" {

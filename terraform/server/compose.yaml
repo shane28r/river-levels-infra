@@ -1,4 +1,4 @@
-# The API and client will join this file later. They can reach the database at db:5432.
+# What runs on the server. Visitors can only reach the client, which passes /api/ on to the API.
 name: river-levels
 
 services:
@@ -30,6 +30,44 @@ services:
     logging: &logging
       driver: local
       options: { max-size: 10m, max-file: "3" }
+    networks: [default, private]
+
+  # Started after the database by start.sh, which creates its login first.
+  api:
+    image: ${API_IMAGE}
+    restart: unless-stopped
+    mem_limit: 300m
+    environment:
+      RIVER_LEVELS_ENVIRONMENT: production
+      # This login can only read. The password is letters and digits, so it's safe in an address.
+      RIVER_LEVELS_DATABASE_URL: postgresql://api:${API_PASSWORD:-}@db:5432/river_levels
+    healthcheck:
+      # The image has Python but no curl or wget.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
+    logging: *logging
+    # Only this network, so it can't reach the internet or use the server's AWS permissions.
+    networks: [private]
+
+  # The website: nginx, which looks for the API at http://api:8000.
+  client:
+    image: ${CLIENT_IMAGE}
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      # The firewall only lets CloudFront connect. See website.tf.
+      - "80:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 2s
+    logging: *logging
+    networks: [default, private]
 
   # Started by the "ingest" command and the daily schedule, not with the database.
   ingestor:
@@ -55,6 +93,11 @@ services:
       # Saves readings 100 at a time, which made a day load about 4 times faster.
       SPRING_APPLICATION_JSON: '{"spring":{"jpa":{"properties":{"hibernate.jdbc.batch_size":100,"hibernate.order_inserts":true}}}}'
     logging: *logging
+
+networks:
+  # Has no way out of the server.
+  private:
+    internal: true
 
 secrets:
   admin-password: { file: /run/river-levels/admin-password }
