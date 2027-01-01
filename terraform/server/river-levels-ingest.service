@@ -1,9 +1,11 @@
 [Unit]
-Description=River levels ingestor
+Description=River levels ingestor and daily maximums
 Requires=river-levels.service
 After=river-levels.service
 
 [Service]
 Type=exec
 ExecStart=/opt/river-levels/run-ingestor.sh
-ExecStop=-/usr/bin/docker stop river-levels-ingestor
+ExecStop=-/opt/river-levels/stop-ingestor.sh
+# For "ingest status". systemd forgets how a run ended soon after it ends.
+ExecStopPost=-/bin/sh -c 'echo "$$SERVICE_RESULT" > /run/river-levels/last-run'

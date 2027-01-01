@@ -12,9 +12,11 @@ locals {
     "/opt/river-levels/compose.yaml"                  = { mode = "0644", content = file("${path.module}/server/compose.yaml") }
     "/opt/river-levels/create-api-login.sh"           = { mode = "0755", content = file("${path.module}/server/create-api-login.sh") }
     "/opt/river-levels/create-ingestor-login.sh"      = { mode = "0755", content = file("${path.module}/server/create-ingestor-login.sh") }
+    "/opt/river-levels/daily-maximums.sql"            = { mode = "0644", content = file("${path.module}/server/daily-maximums.sql") }
     "/opt/river-levels/run-ingestor.sh"               = { mode = "0755", content = file("${path.module}/server/run-ingestor.sh") }
     "/opt/river-levels/setup.sh"                      = { mode = "0755", content = file("${path.module}/server/setup.sh") }
     "/opt/river-levels/start.sh"                      = { mode = "0755", content = file("${path.module}/server/start.sh") }
+    "/opt/river-levels/stop-ingestor.sh"              = { mode = "0755", content = file("${path.module}/server/stop-ingestor.sh") }
     "/usr/local/bin/ingest"                           = { mode = "0755", content = file("${path.module}/server/ingest.sh") }
     "/usr/local/bin/site"                             = { mode = "0755", content = file("${path.module}/server/site.sh") }
     "/etc/systemd/system/river-levels.service"        = { mode = "0644", content = file("${path.module}/server/river-levels.service") }

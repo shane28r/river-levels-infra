@@ -8,10 +8,12 @@ ingest                          load the days since the last one loaded
 ingest --start-date=2024-01-01  load every day from this date up to today
 ingest --date=2024-09-15        load one day
 
-ingest log                      follow the log. Ctrl+C stops watching, not the load
+ingest refresh                  update the daily graphs without loading anything
+
+ingest log                      follow the log. Ctrl+C stops watching, nothing else
 ingest status                   what is running, and the newest days loaded
 ingest missing                  days in the archive that haven't been loaded
-ingest stop                     stop the current load
+ingest stop                     stop the current load or refresh
 
 ingest schedule on              load new days every day at 12:00 UTC
 ingest schedule off             stop doing that
@@ -29,7 +31,7 @@ query() {
 
 start() {
   if systemctl is-active --quiet "$service"; then
-    echo "The ingestor is already running. Watch it with: ingest log" >&2
+    echo "A load or refresh is already running. Watch it with: ingest log" >&2
     exit 1
   fi
   if ! systemctl is-active --quiet river-levels.service; then
@@ -40,6 +42,34 @@ start() {
   [ $# -eq 0 ] || printf '%s\n' "$@" > /run/river-levels/options
   systemctl start "$service"
   echo "Started. It carries on if you disconnect. Watch it with: ingest log"
+}
+
+# How far behind the readings the table for the daily graphs is.
+daily_maximums() {
+  if [ -z "$(query "SELECT to_regclass('public.daily_maximum_progress')")" ]; then
+    echo "not filled yet. To fill them: ingest refresh"
+    return
+  fi
+  query "SELECT CASE WHEN last_reading_id >= newest THEN 'up to date'
+                     ELSE 'done up to reading ' || last_reading_id || ' of ' || newest END
+         FROM daily_maximum_progress, (SELECT coalesce(max(id), 0) AS newest FROM station_reading) r"
+}
+
+last_run() {
+  local result=/run/river-levels/last-run
+  if [ ! -e "$result" ]; then
+    echo "none since the server started"
+  elif [ -e /run/river-levels/stopping ]; then
+    echo "stopped, $(date -r "$result")"
+  elif [ "$(cat "$result")" = success ]; then
+    echo "finished, $(date -r "$result")"
+  else
+    echo "FAILED, $(date -r "$result"). See why with: ingest log"
+  fi
+}
+
+loading() {
+  [ -n "$(docker ps --quiet --filter name=^river-levels-ingestor$)" ]
 }
 
 valid_date() {
@@ -56,9 +86,18 @@ case "${1:-}" in
     fi
     start "$1"
     ;;
+  refresh) start refresh ;;
   log) journalctl --unit "$service" --lines 50 --follow --output cat ;;
   status)
-    systemctl is-active --quiet "$service" && echo "Ingestor: running" || echo "Ingestor: not running"
+    if loading; then
+      echo "Ingestor: running"
+    elif systemctl is-active --quiet "$service"; then
+      echo "Ingestor: not running, but the daily graphs are being updated"
+    else
+      echo "Ingestor: not running"
+      echo "Last run: $(last_run)"
+    fi
+    echo "Daily graphs: $(daily_maximums)"
     systemctl is-active --quiet "$timer" && echo "Daily schedule: on" || echo "Daily schedule: off"
     echo "Newest days loaded:"
     query "SELECT substring(file_name FROM '\d{4}-\d\d-\d\d') FROM processed_file ORDER BY 1 DESC LIMIT 5"
@@ -76,8 +115,16 @@ case "${1:-}" in
     echo "(end of list)"
     ;;
   stop)
+    was_loading=no
+    ! loading || was_loading=yes
     systemctl stop "$service"
-    echo "Stopped. The day it was loading isn't kept. Run the same command again to carry on."
+    if [ "$was_loading" = yes ]; then
+      echo "Stopped. The day it was loading isn't kept. Run the same command again to carry on."
+      echo "Updating the daily graphs for the days that were kept:"
+      start refresh
+    else
+      echo "Stopped. Run the same command again to carry on."
+    fi
     ;;
   schedule)
     case "${2:-}" in
