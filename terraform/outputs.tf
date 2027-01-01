@@ -12,3 +12,8 @@ output "server_id" {
   description = "The server's ID, used by make connect and make database."
   value       = aws_instance.server.id
 }
+
+output "site_url" {
+  description = "The website's public address."
+  value       = "https://${aws_cloudfront_distribution.website.domain_name}"
+}

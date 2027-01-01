@@ -1,12 +1,13 @@
 # river-levels-infra
 
-Terraform for hosting the [river levels API](https://github.com/shane28r/river-levels-api) on AWS.
+Terraform for hosting the [river levels website](https://github.com/shane28r/river-levels-client) and its [API](https://github.com/shane28r/river-levels-api) on AWS.
 
-So far it creates:
+It creates:
 
 - The ECR repositories that hold the Docker images: `river-levels/api`, `river-levels/client` and `river-levels/ingestor`. Each one keeps its 30 newest tagged images, and never deletes the one tagged `stable`. Only the `latest` and `stable` tags can move from one image to another.
 - A role that lets GitHub Actions push images to them, without an AWS key stored in GitHub.
-- A small server that runs PostgreSQL and the ingestor, with the database on its own disk.
+- A small server that runs the website, the API, PostgreSQL and the ingestor, with the database on its own disk.
+- A public HTTPS address for the website, through Amazon CloudFront.
 
 ## Layout
 
@@ -18,8 +19,9 @@ So far it creates:
 | `terraform/ecr.tf` | Docker image repositories and their clean-up rules |
 | `terraform/github.tf` | The GitHub login, and the role that pushes images |
 | `terraform/server.tf` | The server, its data disk, and what it's allowed to do |
+| `terraform/website.tf` | CloudFront, and the server's fixed address |
 | `terraform/server/` | The files put on the server: Docker Compose, scripts and the daily schedule |
-| `scripts/create-passwords.sh` | Creates the database passwords, once |
+| `scripts/create-passwords.sh` | Creates any database passwords that don't exist yet |
 | `terraform/variables.tf` | Input variables |
 | `terraform/outputs.tf` | Values other tools need, such as image repository URLs |
 | `.github/workflows/ci.yml` | Runs `make check` on every push and pull request |
@@ -62,9 +64,22 @@ Each of those repositories needs the AWS account ID to find the role. After appl
 
 ## The server
 
-One small ARM server in London runs Docker Compose with two things: PostgreSQL, which is always on, and the Java ingestor, which runs when asked or once a day and then stops. Nothing can connect to it from the internet. You log in with your AWS login, through a service called Session Manager.
+One small ARM server in London runs Docker Compose with four parts:
 
-It costs about $26 a month before VAT: $13.72 for the server, $8.35 for its disks and $3.65 for its internet address. A long load can add a little, at $0.04 for each hour of processor time above the server's normal allowance.
+| Part | What it does | When it runs |
+| --- | --- | --- |
+| `client` | nginx, which serves the website and passes `/api/` on to the API | Always |
+| `api` | Reads the database, with a login that can't change anything | Always |
+| `db` | PostgreSQL | Always |
+| `ingestor` | Loads the daily readings | When asked, or once a day |
+
+Visitors reach the website through CloudFront, which gives it an HTTPS address ending in `cloudfront.net`. The server only accepts connections from CloudFront, and only to the website. The database, the API's own pages and SSH aren't open to the internet. You log in with your AWS login, through a service called Session Manager.
+
+### What it costs
+
+About $26 a month before VAT: $13.72 for the server, $8.35 for its disks and $3.65 for its internet address. A long load can add a little, at $0.04 for each hour of processor time above the server's normal allowance.
+
+CloudFront is free for the first 1 TB and 10 million requests each month, far more than a personal project should need. Above that AWS charges for what is used, and **nothing cuts it off automatically**. To be warned early, set up a budget alert in the AWS console, under Billing and Cost Management.
 
 ### Setting it up
 
@@ -72,11 +87,35 @@ Do these once, in this order, with `export AWS_PROFILE=<profile>` set.
 
 1. **Install the Session Manager plugin**, which lets your Mac connect to the server: `brew install --cask session-manager-plugin`
 2. **Publish the ingestor**, from the `river-levels-combined` repository: `./push-ingestor.sh --stable`. The server only runs the image tagged `stable`. It has to be a version that can use the server's own AWS permissions, because the server has no AWS key.
-3. **Create the database passwords:** `./scripts/create-passwords.sh`. They go straight into AWS Parameter Store, encrypted. They are never shown, and Terraform never sees them.
-4. **Check the plan:** `make plan`. It should only add things, and say `0 to destroy`.
-5. **Create the server:** `terraform -chdir=terraform apply`, from the `main` branch. Give it about 5 minutes to set itself up.
-6. **Connect and start the first load:** `make connect`, then `ingest --start-date=2024-01-01`. It loads one day at a time and takes several hours. You can close your Mac.
-7. **When it has finished, turn on the daily run:** `ingest schedule on`. Leave this until last: with an empty database, a daily run would start from January 2025.
+3. **Publish the API and client.** Merging to `main` in each repository builds an image. Then run **Promote** in each one, on GitHub under Actions, to tag the image `stable`.
+4. **Create the database passwords:** `./scripts/create-passwords.sh`. They go straight into AWS Parameter Store, encrypted. They are never shown, and Terraform never sees them.
+5. **Check the plan:** `make plan`. It should only add things, and say `0 to destroy`.
+6. **Create the server:** `terraform -chdir=terraform apply`, from the `main` branch. Give it about 5 minutes to set itself up.
+7. **Connect and start the first load:** `make connect`, then `ingest --start-date=2024-01-01`. It loads one day at a time and takes several hours. You can close your Mac.
+8. **When it has finished, turn on the daily run:** `ingest schedule on`. Leave this until last: with an empty database, a daily run would start from January 2025.
+
+The website's address is printed by `terraform -chdir=terraform output site_url`. If the API and client weren't promoted before step 6, promote them and run `site release` on the server.
+
+**If the server was set up before the API and client were added,** run steps 3 and 4 before applying. Step 4 leaves the existing passwords alone and adds the API's. The plan then replaces the server and keeps the data disk.
+
+### Releasing the API and client
+
+Nothing changes on the server until you say so:
+
+1. Run **Promote** in the API's or client's repository on GitHub, for the version you want.
+2. Run `make connect`, then `site release`.
+
+| Command | What it does |
+| --- | --- |
+| `site release` | Fetches both `stable` images, starts them, waits until they are healthy and shows their versions |
+| `site status` | Shows what is running, its version and its memory use |
+| `site log api` / `client` / `db` | Follows one part's log. Ctrl+C stops watching, nothing else |
+
+The site is unavailable for a few seconds while a part is swapped. The database and any load carry on. If either image can't be fetched, nothing changes.
+
+**To go back to an older version,** Promote that version, then run `site release` again.
+
+**One exception:** a replaced server has no images, so it starts with whatever is `stable` at that moment, released or not.
 
 ### Running the ingestor
 
@@ -109,13 +148,13 @@ aws ssm get-parameter --region eu-west-2 --name /river-levels/db/admin-password 
 
 ### Changing it
 
-- **Editing a file in `terraform/server/` replaces the server.** The plan says `aws_instance.server must be replaced`. The data disk moves to the new server, so nothing loaded is lost, but don't apply while a load is running.
+- **Editing a file in `terraform/server/` replaces the server.** The plan says `aws_instance.server must be replaced`. The data disk and the website's address move to the new server, so nothing loaded is lost. The website and database are off for about 5 minutes. Don't apply while a load is running.
 - **A bigger server:** change `server_type`. The server restarts.
 - **A bigger disk:** raise `data_disk_gb`, apply, then run `sudo reboot` on the server. A disk can't be made smaller.
 - **Turning it off:** stop the server in the AWS console, under EC2. The disks still cost about $8 a month.
 - **Deleting it for good:** Terraform refuses to delete the data disk until you remove `prevent_destroy` in `terraform/server.tf`. There are no backups, so the readings would have to be loaded again from the archive.
 
-If the server doesn't seem to work, connect to it and look at `sudo cat /var/log/cloud-init-output.log` for the setup, or `sudo journalctl -u river-levels` for the database.
+If the server doesn't seem to work, connect to it and look at `sudo cat /var/log/cloud-init-output.log` for the setup, or `sudo journalctl -u river-levels` for the database, API and website. If only the website is missing, try `site status` and `site log api`.
 
 ## What stays out of Git
 

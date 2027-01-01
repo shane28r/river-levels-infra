@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Makes up the two database passwords and saves them, encrypted, in AWS Parameter Store.
-# Run it once. It never shows a password, and never replaces one that already exists.
+# Makes up the three database passwords and saves them, encrypted, in AWS Parameter Store.
+# It is safe to run again. It never shows a password, and never replaces one that already exists.
 set -euo pipefail
 export AWS_REGION=${AWS_REGION:-eu-west-2}
 
-for name in admin-password ingestor-password; do
+for name in admin-password ingestor-password api-password; do
   parameter=/river-levels/db/$name
   if aws ssm get-parameter --name "$parameter" --query Parameter.Name --output text > /dev/null 2>&1; then
     echo "$parameter already exists, so it was left alone"
