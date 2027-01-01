@@ -71,7 +71,7 @@ One small ARM server in London runs Docker Compose with four parts:
 | `client` | nginx, which serves the website and passes `/api/` on to the API | Always |
 | `api` | Reads the database, with a login that can't change anything | Always |
 | `db` | PostgreSQL | Always |
-| `ingestor` | Loads the daily readings | When asked, or once a day |
+| `ingestor` | Loads the daily readings, then updates the daily graphs | When asked, or once a day |
 
 Visitors reach the website through CloudFront, which gives it an HTTPS address ending in `cloudfront.net`. The server only accepts connections from CloudFront, and only to the website. The database, the API's own pages and SSH aren't open to the internet. You log in with your AWS login, through a service called Session Manager.
 
@@ -126,10 +126,11 @@ After `make connect`:
 | `ingest` | Loads the days since the newest one loaded |
 | `ingest --start-date=2024-01-01` | Loads every day from this date up to today |
 | `ingest --date=2024-09-15` | Loads one day |
-| `ingest log` | Shows progress. Ctrl+C stops watching, not the load |
-| `ingest status` | Shows what is running and the newest days loaded |
+| `ingest refresh` | Updates the daily graphs without loading anything |
+| `ingest log` | Shows progress. Ctrl+C stops watching, nothing else |
+| `ingest status` | Shows what is running, how the last run ended and the newest days loaded |
 | `ingest missing` | Lists days that are in the archive but haven't been loaded |
-| `ingest stop` | Stops the current load |
+| `ingest stop` | Stops the current load, then updates the daily graphs for the days it finished. Also stops a refresh |
 | `ingest schedule on` / `off` | Turns the daily run, at 12:00 UTC, on or off |
 
 **To add older years,** work backwards one year at a time. For 2023, run `ingest --start-date=2023-01-01`. It loads 2023, then downloads and skips the later days it already has. It doesn't know when to stop, so either leave it to finish or run `ingest stop` once `ingest log` shows it has reached 2024. A daily run that falls due meanwhile is skipped, and the next one catches up.
@@ -137,6 +138,25 @@ After `make connect`:
 **There is no alert if data stops arriving.** The ingestor can report success when files are missing, so run `ingest status` now and then. The newest day is normally two days ago.
 
 **To release a new version,** run `./push-ingestor.sh --stable`. The next run uses it.
+
+### The daily graphs
+
+The website's daily graphs read a small table, `daily_maximum`, with the highest reading of each measure on each day. Working that out from every reading each time would be too slow. Every load ends by updating the table from the readings it added, so normally there is nothing to do.
+
+**Fill the table once** if the readings were loaded before the table existed:
+
+1. Run `make connect`, then `ingest refresh`. It reads every reading there is, so allow an hour or more. You can close your Mac.
+2. Watch it with `ingest log`, or check it with `ingest status`, which says `Daily graphs: up to date` at the end.
+
+It can't run at the same time as a load, and if it is stopped, `ingest refresh` carries on where it got to. Until it has finished, graphs have gaps or show an error. The rest of the website isn't affected.
+
+**If readings are ever changed or deleted,** rebuild the table. Graphs have gaps until it finishes. On the server, run this, then `ingest refresh`:
+
+```bash
+sudo docker exec river-levels-db-1 psql -U postgres -d river_levels -c "TRUNCATE daily_maximum" -c "UPDATE daily_maximum_progress SET last_reading_id = 0"
+```
+
+`terraform/server/daily-maximums.sql` creates the table. It is a copy of `db/daily_maximums.sql` in `river-levels-api`, where it is tested, so change both together.
 
 ### Looking at the database
 
